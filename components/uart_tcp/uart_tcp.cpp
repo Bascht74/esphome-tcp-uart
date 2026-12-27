@@ -455,6 +455,7 @@ void UartTcp::pull_uart_() {
     }
     append_buf(this->uart_buf_, &this->uart_len_, sizeof(this->uart_buf_), tmp,
                want);
+    ESP_LOGD(TAG, "pull_uart_(): want=%u, new uart_len_=%u", static_cast<unsigned>(want), static_cast<unsigned>(this->uart_len_));
     this->last_uart_us_ = micros();
   }
 }
@@ -532,6 +533,7 @@ bool UartTcp::take_rtu_(uint8_t *pdu, size_t *pdu_len, uint8_t *unit) {
   *pdu_len = this->uart_len_ - 3;
   std::memcpy(pdu, this->uart_buf_ + 1, *pdu_len);
   this->uart_len_ = 0;
+  ESP_LOGD(TAG, "take_rtu_(): got pdu: len=%u", static_cast<unsigned>(*pdu_len));
   return true;
 }
 
@@ -546,21 +548,22 @@ void UartTcp::write_rtu_(const uint8_t *pdu, size_t pdu_len, uint8_t unit) {
   this->send_tap_(frame, frame_len);
   this->parent_->write_array(frame, frame_len);
   this->parent_->flush();
+  ESP_LOGD(TAG, "write_rtu_(): wrote %u bytes", static_cast<unsigned>(frame_len));
 }
 
 void UartTcp::send_mbap_(uint16_t txn, uint8_t unit, const uint8_t *pdu,
                          size_t pdu_len) {
-  uint8_t header[7];
+  uint8_t mb_adu[260];
   uint16_t length = pdu_len + 1;
-  header[0] = txn >> 8;
-  header[1] = txn & 0xFF;
-  header[2] = 0;
-  header[3] = 0;
-  header[4] = length >> 8;
-  header[5] = length & 0xFF;
-  header[6] = unit;
-  this->send_all_(header, 7);
-  this->send_all_(pdu, pdu_len);
+  mb_adu[0] = txn >> 8;
+  mb_adu[1] = txn & 0xFF;
+  mb_adu[2] = 0;
+  mb_adu[3] = 0;
+  mb_adu[4] = length >> 8;
+  mb_adu[5] = length & 0xFF;
+  mb_adu[6] = unit;
+  std::memcpy(mb_adu + 7, pdu, pdu_len);
+  this->send_all_(mb_adu, pdu_len + 7);
 }
 
 void UartTcp::send_gateway_fail_(uint16_t txn, uint8_t unit, uint8_t function) {
@@ -570,6 +573,7 @@ void UartTcp::send_gateway_fail_(uint16_t txn, uint8_t unit, uint8_t function) {
 
 void UartTcp::pump_modbus_() {
   if (this->wait_uart_ || this->wait_local_) {
+    ESP_LOGD(TAG, "pump_modbus_(): waiting for UART or local");
     this->pull_uart_();
     uint8_t pdu[253];
     size_t pdu_len = 0;
@@ -584,9 +588,11 @@ void UartTcp::pump_modbus_() {
       frame[frame_len++] = crc >> 8;
       this->send_tap_(frame, frame_len);
       if (this->wait_local_) {
+        ESP_LOGD(TAG, "pump_modbus_(): take_rtu: wait_local_");
         this->push_local_(frame, frame_len);
         this->wait_local_ = false;
       } else {
+        ESP_LOGD(TAG, "pump_modbus_(): take_rtu: calling send_mbap_()");
         this->send_mbap_(this->pending_txn_, unit, pdu, pdu_len);
         this->wait_uart_ = false;
       }
@@ -636,6 +642,7 @@ void UartTcp::pump_modbus_() {
     if (!this->take_mbap_(pdu, &pdu_len, &unit, &txn) || pdu_len == 0) {
       return;
     }
+    ESP_LOGD(TAG, "pump_modbus_(): if this->server_: take_mbap_() true: txn=%u", static_cast<unsigned>(txn));
     this->pending_txn_ = txn;
     this->pending_unit_ = unit;
     this->pending_function_ = pdu[0];
